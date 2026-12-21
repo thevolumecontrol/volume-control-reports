@@ -83,6 +83,22 @@ export async function getDJs() {
     .filter(Boolean);
 }
 
+function mapItems(itemsArr) {
+  return itemsArr.map((item) => {
+    const song = item?.song ?? {};
+    return {
+      title: song.title ?? "",
+      artist: song.artist ?? "",
+      genre: song.genre ?? "",
+      isrc: song.isrc ?? "",
+      counts_all_time: item.counts_all_time ?? 0,
+      counts_live_streams: item.counts_live_streams ?? item.count_live_streams ?? 0,
+      last_played_at: item.last_played_at ?? null,
+      _raw: item,
+    };
+  });
+}
+
 export async function getSongs(
   stationId,
   pageId = 1,
@@ -107,31 +123,35 @@ export async function getSongs(
 
   const json = await request(pathWithQuery, {
     method: "GET",
-    caching: 60 * 60,
+    caching: searchInput ? 0 : 60 * 60,
   });
 
   const meta = {
     curPage: json?.data?.curPage ?? pageId,
     nextPage: json?.data?.nextPage ?? null,
     prevPage: json?.data?.prevPage ?? null,
-    pageTotal: json?.data?.pageTotal ?? 1,
+    pageTotal: json?.data?.pageTotal ?? null,
     itemsTotal: json?.data?.itemsTotal ?? 0,
+    itemsReceived: json?.data?.itemsReceived ?? 0,
   };
 
   const itemsArr = Array.isArray(json?.data?.items) ? json.data.items : [];
-  const items = itemsArr.map((item) => {
-    const song = item?.song ?? {};
-    return {
-      title: song.title ?? "",
-      artist: song.artist ?? "",
-      genre: song.genre ?? "",
-      isrc: song.isrc ?? "",
-      counts_all_time: item.counts_all_time ?? 0,
-      counts_live_streams: item.counts_live_streams ?? item.count_live_streams ?? 0,
-      last_played_at: item.last_played_at ?? null,
-      _raw: item,
-    };
-  });
+  return { items: mapItems(itemsArr), meta };
+}
 
-  return { items, meta };
+/** Walk every page of a search so results are not stuck on page 1. */
+export async function searchAllSongs(stationId, sortBy, searchInput, djId, maxPages = 40) {
+  const all = [];
+  let page = 1;
+  let pages = 0;
+  let next = 1;
+  while (next && pages < maxPages) {
+    const { items, meta } = await getSongs(stationId, page, sortBy, searchInput, djId);
+    all.push(...items);
+    pages += 1;
+    next = meta.nextPage;
+    page = meta.nextPage || page + 1;
+    if (!items.length) break;
+  }
+  return { items: all, pages };
 }

@@ -4,6 +4,8 @@ import React, { useEffect, useState, useCallback } from "react";
 import { getSongs, getDJs } from "@/network/actions-api";
 
 const REFRESH_MS = 30 * 60 * 1000;
+const LIVE_DAYS = 14;
+const LIVE_WINDOW_MS = LIVE_DAYS * 24 * 60 * 60 * 1000;
 
 function isHipHopRnB(genre = "") {
   const g = genre.toLowerCase();
@@ -15,8 +17,10 @@ function isSouthernSoul(genre = "") {
   return g.includes("southern soul") || (g.includes("soul") && !g.includes("r&b"));
 }
 
-function mergeDjName(name = "") {
-  return name.trim().toLowerCase().replace(/\s+/g, " ");
+function playedAtMs(value) {
+  const n = Number(value || 0);
+  if (!n) return 0;
+  return n < 10 ** 12 ? n * 1000 : n;
 }
 
 export default function ReportsDashboard() {
@@ -32,6 +36,7 @@ export default function ReportsDashboard() {
   const load = useCallback(async () => {
     setError("");
     try {
+      const cutoff = Date.now() - LIVE_WINDOW_MS;
       const djs = await getDJs();
       const songMap = new Map();
       const djTotals = [];
@@ -44,10 +49,11 @@ export default function ReportsDashboard() {
             let liveTotal = 0;
             let latest = 0;
             for (const it of items || []) {
+              const ts = playedAtMs(it.last_played_at);
+              if (!ts || ts < cutoff) continue;
               const live = Number(it.counts_live_streams || 0);
               if (live <= 0) continue;
               liveTotal += live;
-              const ts = Number(it.last_played_at || 0);
               if (ts > latest) latest = ts;
               const key = `${(it.title || "").toLowerCase()}|${(it.artist || "").toLowerCase()}`;
               const prev = songMap.get(key) || {
@@ -114,7 +120,7 @@ export default function ReportsDashboard() {
         </div>
         <p className="text-xs text-neutral-500">
           {loading ? "Refreshing…" : updatedAt ? `Updated ${updatedAt.toLocaleTimeString()}` : ""}
-          {" · refreshes every 30 min"}
+          {" · last 14 days · refreshes every 30 min"}
         </p>
       </div>
 
@@ -122,8 +128,8 @@ export default function ReportsDashboard() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="rounded-xl border border-neutral-100 bg-neutral-50 p-3">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">Top 3 live songs</p>
-          {topSongs.length === 0 && <p className="text-sm text-neutral-500">No live spins yet.</p>}
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">Top 3 live songs · last 14 days</p>
+          {topSongs.length === 0 && <p className="text-sm text-neutral-500">No live spins in the last 14 days.</p>}
           {topSongs.map((s) => (
             <div key={`${s.title}-${s.artist}`} className="mb-2">
               <div className="flex justify-between text-sm">
@@ -139,8 +145,8 @@ export default function ReportsDashboard() {
         </div>
 
         <div className="rounded-xl border border-neutral-100 bg-neutral-50 p-3">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">Top 2 live DJs</p>
-          {topDjs.length === 0 && <p className="text-sm text-neutral-500">No live DJs yet.</p>}
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">Top 2 live DJs · last 14 days</p>
+          {topDjs.length === 0 && <p className="text-sm text-neutral-500">No live DJs in the last 14 days.</p>}
           {topDjs.map((d, i) => (
             <div key={d.name} className="mb-2 flex items-center justify-between rounded-lg bg-white px-3 py-2">
               <span className="text-sm font-semibold">{i + 1}. {d.name}</span>
@@ -157,17 +163,17 @@ export default function ReportsDashboard() {
         </div>
 
         <div className="rounded-xl border border-neutral-100 bg-neutral-50 p-3">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">Charting by genre</p>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">Charting by genre · last 14 days</p>
           <p className="text-xs font-semibold text-neutral-700">Hip-Hop / R&B</p>
           {hipHop.slice(0, 3).map((s, i) => (
             <p key={`hh-${s.title}`} className="truncate text-sm">{i + 1}. {s.title} <span className="text-neutral-400">({s.live})</span></p>
           ))}
-          {!hipHop.length && <p className="text-sm text-neutral-500">No genre tags yet.</p>}
+          {!hipHop.length && <p className="text-sm text-neutral-500">No genre tags in the last 14 days.</p>}
           <p className="mt-3 text-xs font-semibold text-neutral-700">Southern Soul</p>
           {soul.slice(0, 3).map((s, i) => (
             <p key={`ss-${s.title}`} className="truncate text-sm">{i + 1}. {s.title} <span className="text-neutral-400">({s.live})</span></p>
           ))}
-          {!soul.length && <p className="text-sm text-neutral-500">No southern soul live tags yet.</p>}
+          {!soul.length && <p className="text-sm text-neutral-500">No southern soul live tags in the last 14 days.</p>}
         </div>
       </div>
     </section>
