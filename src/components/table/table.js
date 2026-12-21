@@ -1,5 +1,5 @@
 "use client";
-import React, { useRef, useState, useEffect, useCallback } from "react";
+import React, { useRef, useState, useEffect, useCallback, useMemo } from "react";
 import TableHeader from "./header/table-header";
 import TableData from "./table-data";
 import MobileTableList from "./mobile-table-list";
@@ -7,11 +7,13 @@ import Pagination from "./pagination/pagination";
 import PageNav from "./pagination/page-nav";
 import SearchBar from "@/components/table/search-bar";
 import FullReportModal from "@/components/modals/get-report-modal";
-import { getSongs, getStations } from "@/network/actions-api";
+import { getSongs, getStations, searchAllSongs } from "@/network/actions-api";
 import { formatDate } from "@/utils/date-formatter";
 import { HEADERS } from "./header/column-resize";
 import { getSortByForRequest, createHeaderControls } from "./filters/sorting";
 
+const ARCHIVE_DAYS = 90;
+const PAGE_SIZE = 50;
 
 const STATION_LETTERS = {
   "atl 285 fm": "ATL",
@@ -60,6 +62,17 @@ function stationLetters(label) {
   return key.replace(/[^a-z0-9]/g, "").slice(0, 3).toUpperCase();
 }
 
+function playedAtMs(value) {
+  const n = Number(value || 0);
+  if (!n) return 0;
+  return n < 10 ** 12 ? n * 1000 : n;
+}
+
+function withinArchive(item, cutoff) {
+  const ts = playedAtMs(item?.last_played_at);
+  return ts >= cutoff;
+}
+
 export default function Table({ station, dj, onStationChange }) {
   const wrapperRef = useRef(null);
   const [searchInput, setSearchInput] = useState("");
@@ -72,6 +85,7 @@ export default function Table({ station, dj, onStationChange }) {
   const [totalPages, setTotalPages] = useState(1);
   const [nextPage, setNextPage] = useState(null);
   const [prevPage, setPrevPage] = useState(null);
+  const [searchHits, setSearchHits] = useState(null);
 
   const [countsDir, setCountsDir] = useState("desc");
   const [lastPlayedDir, setLastPlayedDir] = useState(null);
@@ -114,8 +128,6 @@ export default function Table({ station, dj, onStationChange }) {
     };
   }, []);
 
-
-  // Reset when station changes
   useEffect(() => {
     setCurrentPage(1);
     setTotalPages(1);
@@ -123,6 +135,7 @@ export default function Table({ station, dj, onStationChange }) {
     setPrevPage(null);
     setFiles([]);
     setSearchInput("");
+    setSearchHits(null);
     setCountsDir("desc");
     setLastPlayedDir(null);
   }, [station, dj]);
@@ -133,17 +146,9 @@ export default function Table({ station, dj, onStationChange }) {
     setCountsDir("desc");
     setLastPlayedDir(null);
     setCurrentPage(1);
-    if (q && typeof onStationChange === "function") {
-      const hit = stations.find((st) =>
-        String(st.label || "").toLowerCase().includes(q.toLowerCase())
-      );
-      if (hit && String(hit.value) !== String(station || "")) {
-        onStationChange(String(hit.value));
-      }
-    }
-  }, [stations, station, onStationChange]);
+    setSearchHits(null);
+  }, []);
 
-  // Fetch data
   useEffect(() => {
     if (station === null || station === undefined) {
       setFiles([]);
@@ -156,23 +161,33 @@ export default function Table({ station, dj, onStationChange }) {
     const fetchFiles = async () => {
       setError(null);
       setLoading(true);
+      const cutoff = Date.now() - ARCHIVE_DAYS * 24 * 60 * 60 * 1000;
       try {
         const sortBy = getSortByForRequest(countsDir, lastPlayedDir);
-        const { items, meta } = await getSongs(
-          station,
-          currentPage,
-          sortBy,
-          searchInput,
-          dj
-        );
-
-        if (mounted) {
-          setFiles(items);
-          setCurrentPage(meta.curPage ?? currentPage);
-          setTotalPages(meta.pageTotal ?? 1);
-          setNextPage(meta.nextPage ?? null);
-          setPrevPage(meta.prevPage ?? null);
+        if (searchInput) {
+          const { items } = await searchAllSongs(station, sortBy, searchInput, dj);
+          const recent = items.filter((it) => withinArchive(it, cutoff));
+          if (!mounted) return;
+          setSearchHits(recent);
+          const pages = Math.max(1, Math.ceil(recent.length / PAGE_SIZE));
+          setTotalPages(pages);
+          setCurrentPage(1);
+          setNextPage(pages > 1 ? 2 : null);
+          setPrevPage(null);
+          setFiles(recent.slice(0, PAGE_SIZE));
+          return;
         }
+
+        const { items, meta } = await getSongs(station, currentPage, sortBy, "", dj);
+        const recent = items.filter((it) => withinArchive(it, cutoff));
+        if (!mounted) return;
+        setSearchHits(null);
+        setFiles(recent);
+        const knownTotal = meta.pageTotal || (meta.nextPage ? Math.max(currentPage + 1, 2) : currentPage);
+        setCurrentPage(meta.curPage ?? currentPage);
+        setTotalPages(knownTotal);
+        setNextPage(meta.nextPage ?? null);
+        setPrevPage(meta.prevPage ?? (currentPage > 1 ? currentPage - 1 : null));
       } catch (e) {
         console.error("fetchFiles error:", e);
         if (mounted) setError(e?.message ?? "Failed to load files");
@@ -187,13 +202,20 @@ export default function Table({ station, dj, onStationChange }) {
     };
   }, [station, currentPage, countsDir, lastPlayedDir, searchInput, dj]);
 
+  useEffect(() => {
+    if (!searchHits) return;
+    const start = (currentPage - 1) * PAGE_SIZE;
+    setFiles(searchHits.slice(start, start + PAGE_SIZE));
+    setNextPage(start + PAGE_SIZE < searchHits.length ? currentPage + 1 : null);
+    setPrevPage(currentPage > 1 ? currentPage - 1 : null);
+  }, [searchHits, currentPage]);
+
   const handlePrev = () => prevPage != null && setCurrentPage(prevPage);
   const handleNext = () => nextPage != null && setCurrentPage(nextPage);
 
   const handlePageChange = (page) => {
     if (!page || page === currentPage) return;
     setCurrentPage(page);
-
     const el = wrapperRef.current;
     if (el) {
       try {
@@ -210,14 +232,10 @@ export default function Table({ station, dj, onStationChange }) {
 
   const handleHeaderToggle = (headerLabel) => {
     if (headerLabel === "Played Total" || headerLabel === "Spins") {
-      setCountsDir((prev) =>
-        prev === "desc" ? "asc" : prev === "asc" ? "desc" : "desc"
-      );
+      setCountsDir((prev) => (prev === "desc" ? "asc" : "desc"));
       setLastPlayedDir(null);
     } else if (headerLabel === "Last played" || headerLabel === "Time") {
-      setLastPlayedDir((prev) =>
-        prev === "desc" ? "asc" : prev === "asc" ? "desc" : "desc"
-      );
+      setLastPlayedDir((prev) => (prev === "desc" ? "asc" : "desc"));
       setCountsDir(null);
     }
     setCurrentPage(1);
@@ -228,65 +246,35 @@ export default function Table({ station, dj, onStationChange }) {
     setModalOpen(true);
   };
 
-  const headerControls = createHeaderControls(
-    countsDir,
-    lastPlayedDir,
-    handleHeaderToggle
-  );
+  const headerControls = createHeaderControls(countsDir, lastPlayedDir, handleHeaderToggle);
 
-  // Direct mapping with live stream formatting
-  const tableData =
-    files.length > 0
-      ? files.map((f, idx) => {
-          const totalCount = Number(f.counts_all_time ?? 0) || 0;
-          const liveCount =
-            Number(
-              f.counts_live_streams ??
-                f.count_live_streams ??
-                f._raw?.counts_live_streams ??
-                f._raw?.count_live_streams ??
-                0
-            ) || 0;
-          const rotationCount = Math.max(0, totalCount - liveCount);
-
-          // Station rotation outside (); live DJ spins inside ().
-          const playedTotalDisplay =
-            liveCount > 0
-              ? `${rotationCount} (${liveCount} live dj spins)`
-              : String(rotationCount || totalCount);
-
-          // Extract songId from the correct path
-          const songId =
-            f._raw?.song?.id ?? f.song?.id ?? f.id ?? f.song_id ?? "";
-
-          const lastPlayed = f.last_played_at ? new Date(f.last_played_at) : null;
-          const year =
-            lastPlayed && !Number.isNaN(lastPlayed.getTime())
-              ? String(lastPlayed.getFullYear())
-              : "";
-          const rank = (currentPage - 1) * 50 + idx + 1;
-          const stationLabel =
-            (stations.find((st) => String(st.value) === String(station || "")) || {}).label ||
-            (station ? String(station) : "All stations");
-
-          return [
-            String(rank),
-            f.song?.title ?? f.title ?? "",
-            f.song?.artist ?? f.artist ?? "",
-            String(rotationCount || totalCount),
-            formatDate(f.last_played_at),
-            stationLetters(stationLabel),
-            liveCount > 0 ? String(liveCount) : "—",
-            year,
-            f.song?.genre ?? f.genre ?? "",
-            {
-              songId: songId,
-              title: f.song?.title ?? f.title ?? "",
-              artist: f.song?.artist ?? f.artist ?? "",
-            },
-          ];
-        })
-      : Array.from({ length: 10 }, () => [" "," "," "," "," "," "," "," "," ",{ songId: "", title: "", artist: "" }]);
+  const tableData = useMemo(() => {
+    if (!files.length) {
+      return Array.from({ length: 10 }, () => [" ", " ", " ", " ", " ", " ", " ", " ", " ", { songId: "", title: "", artist: "" }]);
+    }
+    return files.map((f, idx) => {
+      const totalCount = Number(f.counts_all_time ?? 0) || 0;
+      const liveCount = Number(f.counts_live_streams ?? f.count_live_streams ?? f._raw?.counts_live_streams ?? f._raw?.count_live_streams ?? 0) || 0;
+      const rotationCount = Math.max(0, totalCount - liveCount);
+      const songId = f._raw?.song?.id ?? f.song?.id ?? f.id ?? f.song_id ?? "";
+      const lastPlayed = f.last_played_at ? new Date(playedAtMs(f.last_played_at)) : null;
+      const year = lastPlayed && !Number.isNaN(lastPlayed.getTime()) ? String(lastPlayed.getFullYear()) : "";
+      const rank = (currentPage - 1) * PAGE_SIZE + idx + 1;
+      const stationLabel = (stations.find((st) => String(st.value) === String(station || "")) || {}).label || (station ? String(station) : "All stations");
+      return [
+        String(rank),
+        f.song?.title ?? f.title ?? "",
+        f.song?.artist ?? f.artist ?? "",
+        String(rotationCount || totalCount),
+        formatDate(playedAtMs(f.last_played_at)),
+        stationLetters(stationLabel),
+        liveCount > 0 ? String(liveCount) : "—",
+        year,
+        f.song?.genre ?? f.genre ?? "",
+        { songId, title: f.song?.title ?? f.title ?? "", artist: f.song?.artist ?? f.artist ?? "" },
+      ];
+    });
+  }, [files, currentPage, stations, station]);
 
   return (
     <>
@@ -294,20 +282,17 @@ export default function Table({ station, dj, onStationChange }) {
         {error && <div className="text-sm text-red-500">Error: {error}</div>}
 
         <div className="bg-[#1e4b8e] text-white px-4 py-3">
-          <div className="text-[11px] uppercase tracking-[0.18em] text-blue-100">
-            Volume Control Chart
-          </div>
+          <div className="text-[11px] uppercase tracking-[0.18em] text-blue-100">Volume Control Chart</div>
           <div className="text-xl font-bold leading-tight">Panel by rank</div>
           <div className="text-xs text-blue-100 mt-1">
-            Ranked by spins. Live DJ plays are listed separately from station rotation.
+            Last 90 days only. Older plays are archived. Search covers every page.
           </div>
         </div>
 
         <div className="flex items-end justify-between gap-4">
           <div className="flex-none w-full sm:w-96">
-            <SearchBar onSearch={handleSearchInput} />
+            <SearchBar onSearch={handleSearchInput} placeholder="Search all pages…" />
           </div>
-
           <div className="ml-4">
             <div className="hidden sm:block">
               <Pagination
@@ -322,11 +307,7 @@ export default function Table({ station, dj, onStationChange }) {
           </div>
         </div>
 
-        <div
-          className={`transition-opacity duration-300 ${
-            loading ? "opacity-50" : "opacity-100"
-          }`}
-        >
+        <div className={`transition-opacity duration-300 ${loading ? "opacity-50" : "opacity-100"}`}>
           {files.length > 0 ? (
             <>
               <div className="flex flex-wrap gap-2">
@@ -338,9 +319,7 @@ export default function Table({ station, dj, onStationChange }) {
                       type="button"
                       onClick={() => toggleColumn(name)}
                       className={`px-3 py-1.5 rounded-full text-xs font-semibold border ${
-                        on
-                          ? "bg-[#1e4b8e] text-white border-[#1e4b8e]"
-                          : "bg-white text-neutral-500 border-neutral-300"
+                        on ? "bg-[#1e4b8e] text-white border-[#1e4b8e]" : "bg-white text-neutral-500 border-neutral-300"
                       }`}
                     >
                       {name}
@@ -348,14 +327,9 @@ export default function Table({ station, dj, onStationChange }) {
                   );
                 })}
               </div>
-
-              {/* Desktop Table */}
               <div className="w-full overflow-auto bg-white rounded-md shadow-sm border border-neutral-200">
                 <table className="w-full table-fixed" style={{ width: "100%", tableLayout: "fixed" }}>
-                  <TableHeader
-                    headers={visibleHeaders}
-                    headerControls={headerControls}
-                  />
+                  <TableHeader headers={visibleHeaders} headerControls={headerControls} />
                   <TableData
                     data={tableData}
                     visibleIndexes={visibleIndexes}
@@ -365,33 +339,26 @@ export default function Table({ station, dj, onStationChange }) {
                   />
                 </table>
               </div>
-</>
+            </>
           ) : (
             <div className="py-12 text-center text-neutral-500 select-none">
               {loading ? (
                 <div className="flex flex-col items-center gap-3">
                   <div className="w-8 h-8 border-2 border-neutral-300 border-t-red-600 rounded-full animate-spin" />
-                  <p className="text-base text-neutral-700">
-                    Database is loading. Play counts are coming in…
-                  </p>
+                  <p className="text-base text-neutral-700">Database is loading. Play counts are coming in…</p>
                   <p className="text-sm text-neutral-500 max-w-md">
-                    All-stations view has to add up every station. Pick one
-                    station from the list for a faster result.
+                    Showing the last 90 days. Search checks every page.
                   </p>
                 </div>
               ) : (
-                "Nothing to show..."
+                "Nothing in the last 90 days."
               )}
             </div>
           )}
         </div>
 
         <div className="flex justify-center">
-          <PageNav
-            currentPage={currentPage}
-            totalPages={totalPages}
-            onChange={handlePageChange}
-          />
+          <PageNav currentPage={currentPage} totalPages={totalPages} onChange={handlePageChange} />
         </div>
       </div>
 
