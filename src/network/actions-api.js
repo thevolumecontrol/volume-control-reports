@@ -13,20 +13,39 @@ export const endpoints = {
   querySongs: "songs/query",
 };
 
+export async function submitContact(topic, email, message) {
+  const params = new URLSearchParams();
+  if (topic != null) params.set("topic", String(topic));
+  if (email != null) params.set("email", String(email));
+  if (message != null) params.set("message", String(message));
+  return request(`${endpoints.submitRequest}?${params.toString()}`, { method: "GET" });
+}
+
+export async function createStripeCheckout(song_id, customer_email, cancel_url = null, success_url = null) {
+  if ((cancel_url == null || success_url == null) && typeof window !== "undefined") {
+    const origin = window.location.origin;
+    const pathname = window.location.pathname || "/";
+    if (cancel_url == null) cancel_url = `${origin}/`;
+    if (success_url == null) success_url = `${origin}${pathname}#success`;
+  }
+  const params = new URLSearchParams();
+  if (song_id != null) params.set("song_id", String(song_id));
+  if (customer_email != null) params.set("customer_email", String(customer_email));
+  if (cancel_url != null) params.set("cancel_url", String(cancel_url));
+  if (success_url != null) params.set("success_url", String(success_url));
+  return request(`${endpoints.stripeCheckout}?${params.toString()}`, { method: "GET" });
+}
+
 export async function getStations() {
   const json = await request(endpoints.queryStations, { method: "GET", caching: true });
   const list = Array.isArray(json?.data) ? json.data : [];
-  return list
-    .map((s) => (s ? { label: s.name ?? String(s.id ?? ""), value: String(s.id ?? s.name ?? "") } : null))
-    .filter(Boolean);
+  return list.map((s) => (s ? { label: s.name ?? String(s.id ?? ""), value: String(s.id ?? s.name ?? "") } : null)).filter(Boolean);
 }
 
 export async function getDJs() {
   const json = await request(endpoints.queryDjs, { method: "GET", caching: true });
   const list = Array.isArray(json?.data) ? json.data : [];
-  return list
-    .map((dj) => (dj ? { label: dj.name ?? String(dj.id ?? ""), value: String(dj.id ?? "") } : null))
-    .filter(Boolean);
+  return list.map((dj) => (dj ? { label: dj.name ?? String(dj.id ?? ""), value: String(dj.id ?? "") } : null)).filter(Boolean);
 }
 
 function mapItems(itemsArr) {
@@ -50,12 +69,8 @@ export async function getSongs(stationId, pageId = 1, sortBy = "lastPlayedDecrea
   if (djId) params.set("dj_id", String(djId));
   params.set("page_id", String(pageId));
   params.set("sortBy", sortBy || "lastPlayedDecrease");
-  // The API ignores search_input when a DJ is selected. Search is applied in the page.
   if (!djId && searchInput) params.set("search_input", String(searchInput));
-  const json = await request(`${endpoints.querySongs}?${params.toString()}`, {
-    method: "GET",
-    caching: 0,
-  });
+  const json = await request(`${endpoints.querySongs}?${params.toString()}`, { method: "GET", caching: 0 });
   const itemsArr = Array.isArray(json?.data?.items) ? json.data.items : [];
   return {
     items: mapItems(itemsArr),
