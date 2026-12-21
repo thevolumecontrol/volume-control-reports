@@ -34,9 +34,13 @@ export default function Table({ station, dj }) {
     getDJs().then(setDjs).catch(() => {});
   }, []);
 
+  const onSearch = (text) => {
+    setQuery((text || "").trim());
+    setPage(1);
+  };
+
   useEffect(() => {
     setPage(1);
-    setQuery("");
   }, [station, dj]);
 
   useEffect(() => {
@@ -82,16 +86,16 @@ export default function Table({ station, dj }) {
     return rows;
   }, [rows, page, dj]);
 
-  const stationName = (stations.find((s) => String(s.value) === String(station)) || {}).label || "All stations";
+  const stationName = (stations.find((s) => String(s.value) === String(station)) || {}).label || (station ? "Station" : "All stations");
   const djName = (djs.find((d) => String(d.value) === String(dj)) || {}).label || "";
-  const summary = [stationName, djName, query].filter(Boolean).join(" · ");
+  const summary = [station ? stationName : "", djName, query].filter(Boolean).join(" · ");
 
   return (
     <div className="flex flex-col gap-3">
-      <SearchBar onSearch={setQuery} placeholder="Search a song or artist" />
+      <SearchBar onSearch={onSearch} placeholder="Search a song or artist" />
       <div className="flex items-center justify-between gap-3 text-sm text-neutral-600">
-        <span>{ready ? summary : "Pick a station or a DJ to start."}</span>
-        <span>{ready ? `${dj ? rows.length : ""} ${dj ? "songs" : ""}` : ""}</span>
+        <span>{ready ? summary || "All stations" : "Pick a station or a DJ to start."}</span>
+        <span>{ready && dj ? `${rows.length} songs` : ""}</span>
       </div>
       {error && <p className="text-sm text-red-600">{error}</p>}
       {!ready && !loading && (
