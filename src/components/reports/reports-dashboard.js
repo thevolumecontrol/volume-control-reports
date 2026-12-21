@@ -3,101 +3,61 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { getSongs, getDJs } from "@/network/actions-api";
 
-const REFRESH_MS = 30 * 60 * 1000;
 const LIVE_DAYS = 14;
-const LIVE_WINDOW_MS = LIVE_DAYS * 24 * 60 * 60 * 1000;
 
-function isHipHopRnB(genre = "") {
-  const g = genre.toLowerCase();
-  return g.includes("hip-hop") || g.includes("hip hop") || g.includes("rap") || g.includes("r&b") || g.includes("rnb") || g.includes("trap");
-}
-
-function isSouthernSoul(genre = "") {
-  const g = genre.toLowerCase();
-  return g.includes("southern soul") || (g.includes("soul") && !g.includes("r&b"));
-}
-
-function playedAtMs(value) {
+function playedAt(value) {
   const n = Number(value || 0);
-  if (!n) return 0;
-  return n < 10 ** 12 ? n * 1000 : n;
+  if (!n) return null;
+  const ms = n < 1e12 ? n * 1000 : n;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime()) || d.getFullYear() < 2020) return null;
+  return d;
 }
 
-export default function ReportsDashboard() {
+function blocked(title) {
+  return String(title || "").trim().toLowerCase() === "messi";
+}
+
+export default function ReportsDashboard({ onPickDj }) {
   const [loading, setLoading] = useState(true);
-  const [updatedAt, setUpdatedAt] = useState(null);
-  const [topSongs, setTopSongs] = useState([]);
-  const [topDjs, setTopDjs] = useState([]);
-  const [hipHop, setHipHop] = useState([]);
-  const [soul, setSoul] = useState([]);
-  const [recentDjs, setRecentDjs] = useState([]);
+  const [djs, setDjs] = useState([]);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
     setError("");
     try {
-      const cutoff = Date.now() - LIVE_WINDOW_MS;
-      const djs = await getDJs();
-      const songMap = new Map();
-      const djTotals = [];
-      const recent = [];
-
+      const cutoff = Date.now() - LIVE_DAYS * 24 * 60 * 60 * 1000;
+      const list = await getDJs();
+      const rows = [];
       await Promise.all(
-        (djs || []).map(async (dj) => {
+        (list || []).map(async (dj) => {
           try {
             const { items } = await getSongs("", 1, "lastPlayedDecrease", null, dj.value);
-            let liveTotal = 0;
-            let latest = 0;
+            let spins = 0;
+            let latest = null;
+            let song = "";
             for (const it of items || []) {
-              const ts = playedAtMs(it.last_played_at);
-              if (!ts || ts < cutoff) continue;
+              if (blocked(it.title)) continue;
+              const when = playedAt(it.last_played_at);
+              if (!when || when.getTime() < cutoff) continue;
               const live = Number(it.counts_live_streams || 0);
               if (live <= 0) continue;
-              liveTotal += live;
-              if (ts > latest) latest = ts;
-              const key = `${(it.title || "").toLowerCase()}|${(it.artist || "").toLowerCase()}`;
-              const prev = songMap.get(key) || {
-                title: it.title || "Untitled",
-                artist: it.artist || "",
-                genre: it.genre || "",
-                live: 0,
-                djs: new Set(),
-              };
-              prev.live += live;
-              prev.djs.add(dj.label);
-              if (!prev.genre && it.genre) prev.genre = it.genre;
-              songMap.set(key, prev);
+              spins += live;
+              if (!latest || when > latest) {
+                latest = when;
+                song = it.title;
+              }
             }
-            if (liveTotal > 0) {
-              djTotals.push({ name: dj.label, live: liveTotal, latest });
-              if (latest) recent.push({ name: dj.label, latest, live: liveTotal });
-            }
+            if (latest) rows.push({ id: dj.value, name: dj.label, spins, latest, song });
           } catch {
-            /* skip one DJ if the feed errors */
+            /* skip a DJ that fails */
           }
         })
       );
-
-      const songs = [...songMap.values()]
-        .map((s) => ({ ...s, djs: [...s.djs] }))
-        .sort((a, b) => b.live - a.live);
-
-      setTopSongs(songs.slice(0, 3));
-      setTopDjs(
-        djTotals
-          .sort((a, b) => b.live - a.live)
-          .slice(0, 2)
-      );
-      setRecentDjs(
-        recent
-          .sort((a, b) => b.latest - a.latest)
-          .slice(0, 6)
-      );
-      setHipHop(songs.filter((s) => isHipHopRnB(s.genre)).slice(0, 5));
-      setSoul(songs.filter((s) => isSouthernSoul(s.genre)).slice(0, 5));
-      setUpdatedAt(new Date());
+      rows.sort((a, b) => b.latest - a.latest);
+      setDjs(rows);
     } catch (e) {
-      setError(e?.message || "Could not load live stats");
+      setError(e?.message || "Could not load live DJs");
     } finally {
       setLoading(false);
     }
@@ -105,76 +65,35 @@ export default function ReportsDashboard() {
 
   useEffect(() => {
     load();
-    const id = setInterval(load, REFRESH_MS);
-    return () => clearInterval(id);
   }, [load]);
 
-  const maxSong = topSongs[0]?.live || 1;
-
   return (
-    <section className="mb-6 rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+    <section className="rounded-2xl border border-neutral-200 bg-white p-4">
+      <div className="mb-3 flex items-end justify-between gap-2">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#1e4b8e]">Live desk</p>
-          <h2 className="text-lg font-bold text-neutral-900">DJ streamer snapshot</h2>
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#1e4b8e]">Live DJ feed</p>
+          <h2 className="text-lg font-bold text-neutral-900">DJs who went live · last 14 days</h2>
         </div>
-        <p className="text-xs text-neutral-500">
-          {loading ? "Refreshing…" : updatedAt ? `Updated ${updatedAt.toLocaleTimeString()}` : ""}
-          {" · last 14 days · refreshes every 30 min"}
-        </p>
+        <p className="text-xs text-neutral-500">{loading ? "Loading…" : `${djs.length} live`}</p>
       </div>
-
-      {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
-
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="rounded-xl border border-neutral-100 bg-neutral-50 p-3">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">Top 3 live songs · last 14 days</p>
-          {topSongs.length === 0 && <p className="text-sm text-neutral-500">No live spins in the last 14 days.</p>}
-          {topSongs.map((s) => (
-            <div key={`${s.title}-${s.artist}`} className="mb-2">
-              <div className="flex justify-between text-sm">
-                <span className="truncate font-medium">{s.title}</span>
-                <span className="ml-2 shrink-0 text-neutral-500">{s.live}</span>
-              </div>
-              <p className="truncate text-xs text-neutral-500">{s.artist}</p>
-              <div className="mt-1 h-2 rounded-full bg-neutral-200">
-                <div className="h-2 rounded-full bg-[#1e4b8e]" style={{ width: `${Math.max(8, (s.live / maxSong) * 100)}%` }} />
-              </div>
+      {error && <p className="mb-2 text-sm text-red-600">{error}</p>}
+      {!loading && djs.length === 0 && <p className="text-sm text-neutral-500">No live DJ spins in the last 14 days.</p>}
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {djs.map((dj) => (
+          <button
+            key={dj.id}
+            type="button"
+            onClick={() => onPickDj && onPickDj(String(dj.id))}
+            className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-left hover:border-[#1e4b8e]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-neutral-900">{dj.name}</span>
+              <span className="rounded-full bg-[#1e4b8e] px-2 py-0.5 text-xs text-white">Live</span>
             </div>
-          ))}
-        </div>
-
-        <div className="rounded-xl border border-neutral-100 bg-neutral-50 p-3">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">Top 2 live DJs · last 14 days</p>
-          {topDjs.length === 0 && <p className="text-sm text-neutral-500">No live DJs in the last 14 days.</p>}
-          {topDjs.map((d, i) => (
-            <div key={d.name} className="mb-2 flex items-center justify-between rounded-lg bg-white px-3 py-2">
-              <span className="text-sm font-semibold">{i + 1}. {d.name}</span>
-              <span className="text-sm text-[#1e4b8e]">{d.live} live spins</span>
-            </div>
-          ))}
-          <p className="mt-3 text-xs font-semibold uppercase tracking-wider text-neutral-500">Went live recently</p>
-          {recentDjs.map((d) => (
-            <p key={d.name} className="truncate text-sm text-neutral-700">
-              {d.name}
-              <span className="text-neutral-400"> · {d.live} spins</span>
-            </p>
-          ))}
-        </div>
-
-        <div className="rounded-xl border border-neutral-100 bg-neutral-50 p-3">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">Charting by genre · last 14 days</p>
-          <p className="text-xs font-semibold text-neutral-700">Hip-Hop / R&B</p>
-          {hipHop.slice(0, 3).map((s, i) => (
-            <p key={`hh-${s.title}`} className="truncate text-sm">{i + 1}. {s.title} <span className="text-neutral-400">({s.live})</span></p>
-          ))}
-          {!hipHop.length && <p className="text-sm text-neutral-500">No genre tags in the last 14 days.</p>}
-          <p className="mt-3 text-xs font-semibold text-neutral-700">Southern Soul</p>
-          {soul.slice(0, 3).map((s, i) => (
-            <p key={`ss-${s.title}`} className="truncate text-sm">{i + 1}. {s.title} <span className="text-neutral-400">({s.live})</span></p>
-          ))}
-          {!soul.length && <p className="text-sm text-neutral-500">No southern soul live tags in the last 14 days.</p>}
-        </div>
+            <p className="truncate text-sm text-neutral-600">{dj.song}</p>
+            <p className="text-xs text-neutral-500">{dj.spins} live spins · {dj.latest.toLocaleString()}</p>
+          </button>
+        ))}
       </div>
     </section>
   );
