@@ -4,53 +4,47 @@ import React, { useState, useEffect, useMemo } from "react";
 import Selector from "@/uikit/selector";
 import { getDJs } from "@/network/actions-api";
 
+function uniqueDjs(list) {
+  const seen = new Map();
+  for (const dj of list || []) {
+    const key = String(dj.label || "").trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.set(key, dj);
+  }
+  return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
+}
+
 export default function DjSelect({ value, onChange }) {
   const [djs, setDjs] = useState([]);
-  const [query, setQuery] = useState("");
   const [error, setError] = useState(null);
 
   useEffect(() => {
     let mounted = true;
-    const fetchDJs = async () => {
-      setError(null);
-      try {
-        const list = await getDJs();
-        if (mounted) setDjs(list);
-      } catch (e) {
-        console.error("fetchDJs error:", e);
+    getDJs()
+      .then((list) => {
+        if (mounted) setDjs(uniqueDjs(list));
+      })
+      .catch((e) => {
         if (mounted) setError(e?.message ?? "Failed to load DJs");
-      }
-    };
-
-    fetchDJs();
+      });
     return () => {
       mounted = false;
     };
   }, []);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return djs;
-    return djs.filter((dj) =>
-      String(dj.label || "").toLowerCase().includes(q)
-    );
-  }, [djs, query]);
+  const options = useMemo(
+    () => [{ value: "", label: "All DJs" }, ...djs],
+    [djs]
+  );
 
   return (
     <div className="flex flex-col gap-2">
-      {error && <div className="text-sm text-red-500">Error: {error}</div>}
-      <input
-        type="search"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search DJs"
-        className="w-56 bg-white border border-neutral-200 rounded-lg px-3 py-2 text-sm"
-      />
-      <div className="flex-none w-56">
+      {error && <div className="text-sm text-red-500">{error}</div>}
+      <div className="w-56">
         <Selector
           value={value}
           onChange={onChange}
-          options={filtered}
+          options={options}
           placeholder="Choose a DJ"
           clearable
         />
